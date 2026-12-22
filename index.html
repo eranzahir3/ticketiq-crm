@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TicketIQ</title>
+
+  <!-- 1- Supabase library -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+  <!-- 2- Design -->
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", Arial, sans-serif;
+      font-size: 16px;
+      color: #1f2937;
+      background: #f3f5f9;
+    }
+    header { background: #12305c; color: #fff; padding: 20px 24px; }
+    header h1 { margin: 0; font-size: 30px; }
+    header p { margin: 4px 0 0; color: #d3def0; }
+    main { max-width: 1000px; margin: 24px auto; padding: 0 16px; }
+
+    section {
+      background: #fff;
+      border: 1px solid #dbe1ea;
+      border-radius: 10px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    h2 { margin: 0 0 14px; font-size: 20px; color: #12305c; }
+
+    form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+    label { flex: 1 1 180px; font-weight: 600; font-size: 14px; }
+    input, select {
+      display: block;
+      width: 100%;
+      margin-top: 5px;
+      padding: 10px;
+      font: inherit;
+      font-weight: 400;
+      background: #fff;
+      border: 1px solid #aab4c3;
+      border-radius: 6px;
+    }
+    button {
+      padding: 10px 22px;
+      font: inherit;
+      font-weight: 600;
+      color: #fff;
+      background: #12305c;
+      border: 0;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    button:hover { background: #1d4a8a; }
+    button:disabled { opacity: .5; cursor: wait; }
+    td button { padding: 6px 14px; font-size: 14px; white-space: nowrap; }
+
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 11px 12px; text-align: right; }
+    th { border-bottom: 2px solid #12305c; color: #12305c; white-space: nowrap; }
+    td { border-bottom: 2px solid #fff; }
+
+    /* Row color by priority */
+    .high   { background: #ffd6d6; }
+    .medium { background: #ffe6c7; }
+    .low    { background: #d8f3dc; }
+
+    #message { min-height: 24px; margin: 0 0 10px; }
+    #message.error { color: #b00020; font-weight: 600; }
+  </style>
+</head>
+<body>
+
+  <!-- 3- Page content -->
+  <header>
+    <h1>TicketIQ</h1>
+    <p>ניהול פניות לקוחות</p>
+  </header>
+
+  <main>
+    <section>
+      <h2>פנייה חדשה</h2>
+      <form id="ticketForm">
+        <label>שם לקוח
+          <input id="customerName" required maxlength="80">
+        </label>
+        <label>נושא
+          <input id="subject" required maxlength="200">
+        </label>
+        <label>עדיפות
+          <select id="priority">
+            <option>גבוהה</option>
+            <option selected>בינונית</option>
+            <option>נמוכה</option>
+          </select>
+        </label>
+        <button id="addButton" type="submit">הוסף</button>
+      </form>
+    </section>
+
+    <section>
+      <h2>פניות</h2>
+      <p id="message" role="status">טוען פניות...</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>שם לקוח</th>
+              <th>נושא</th>
+              <th>עדיפות</th>
+              <th>סטטוס</th>
+              <th>נפתחה</th>
+              <th>פעולה</th>
+            </tr>
+          </thead>
+          <tbody id="ticketRows"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    // 4- Connect to Supabase (this key is public by design)
+    const SUPABASE_URL = "https://fwkartqdmicvzgspeoqu.supabase.co";
+    const SUPABASE_KEY = "sb_publishable_AG0nxYuf9FLzCEA-Q7hQwA_zmklGMCU";
+    let db;
+
+    const PRIORITY_CLASS = { "גבוהה": "high", "בינונית": "medium", "נמוכה": "low" };
+    const rows = document.getElementById("ticketRows");
+    const form = document.getElementById("ticketForm");
+    const message = document.getElementById("message");
+
+    // 5- Show a status or error message
+    function showMessage(text, isError = false) {
+      message.textContent = text;
+      message.className = isError ? "error" : "";
+    }
+
+    // 6- READ: get all tickets and draw the table
+    async function loadTickets() {
+      const { data, error } = await db
+        .from("tickets")
+        .select("*")
+        .order("id", { ascending: false });
+
+      if (error) {
+        showMessage("לא הצלחנו לטעון את הפניות: " + error.message, true);
+        return;
+      }
+
+      rows.replaceChildren(...data.map(createRow));
+      const open = data.filter(ticket => ticket.status === "פתוח").length;
+      showMessage(`${data.length} פניות, מתוכן ${open} פתוחות`);
+    }
+
+    // 7- Build one table row (textContent keeps user text safe)
+    function createRow(ticket) {
+      const row = document.createElement("tr");
+      row.className = PRIORITY_CLASS[ticket.priority] || "";
+
+      const date = new Date(ticket.created_at).toLocaleDateString("he-IL");
+      const values = [ticket.customer_name, ticket.subject, ticket.priority, ticket.status, date];
+      for (const value of values) {
+        row.insertCell().textContent = value;
+      }
+
+      const actionCell = row.insertCell();
+      if (ticket.status !== "סגור") {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "✓ סגור";
+        button.addEventListener("click", () => closeTicket(ticket.id, button));
+        actionCell.append(button);
+      }
+      return row;
+    }
+
+    // 8- CREATE: add a new ticket
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault(); // stop the page from reloading
+      if (!db) return;
+
+      const addButton = document.getElementById("addButton");
+      addButton.disabled = true;
+      const { error } = await db.from("tickets").insert({
+        customer_name: document.getElementById("customerName").value.trim(),
+        subject: document.getElementById("subject").value.trim(),
+        priority: document.getElementById("priority").value,
+        status: "פתוח"
+      });
+      addButton.disabled = false;
+
+      if (error) {
+        showMessage("הפנייה לא נשמרה: " + error.message, true);
+        return;
+      }
+      form.reset();
+      await loadTickets();
+    });
+
+    // 9- UPDATE: close a ticket
+    async function closeTicket(id, button) {
+      button.disabled = true;
+      const { error } = await db
+        .from("tickets")
+        .update({ status: "סגור" })
+        .eq("id", id);
+
+      if (error) {
+        button.disabled = false;
+        showMessage("הפנייה לא נסגרה: " + error.message, true);
+        return;
+      }
+      await loadTickets();
+    }
+
+    // 10- Start
+    if (window.supabase) {
+      db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+      loadTickets();
+    } else {
+      showMessage("ספריית Supabase לא נטענה. בדקו את החיבור לאינטרנט ורעננו.", true);
+    }
+  </script>
+</body>
+</html>
