@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TicketIQ</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  /* 1- base */
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'Segoe UI', Arial, sans-serif; background: #f1f5f9; color: #1e293b; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 24px 16px; }
+  h1 { margin: 0; color: #1e3a8a; font-size: 34px; }
+  .sub { margin: 2px 0 20px; color: #64748b; }
+  .card { background: #fff; border-radius: 10px; padding: 16px; margin-bottom: 18px; box-shadow: 0 1px 3px rgba(0, 0, 0, .08); }
+
+  /* 2- form */
+  form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; flex: 1; min-width: 160px; }
+  input, select { padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; font: inherit; }
+  button { padding: 9px 18px; border: 0; border-radius: 6px; background: #1e3a8a; color: #fff; font: inherit; cursor: pointer; }
+  button:hover { background: #1e40af; }
+  button:disabled { opacity: .6; cursor: default; }
+  .msg { color: #b91c1c; margin: 8px 0 0; min-height: 1.2em; }
+
+  /* 3- table */
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 10px 8px; text-align: right; border-bottom: 1px solid #e2e8f0; }
+  th { background: #1e3a8a; color: #fff; font-weight: 600; }
+  tr.high { background: #fee2e2; }
+  tr.medium { background: #ffedd5; }
+  tr.low { background: #dcfce7; }
+  tr.closed td { color: #64748b; }
+  .close-btn { padding: 5px 12px; background: #16a34a; }
+  .close-btn:hover { background: #15803d; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>TicketIQ</h1>
+  <p class="sub">ניהול פניות לקוחות</p>
+
+  <div class="card">
+    <form id="ticket-form">
+      <label>שם לקוח <input id="customer_name" required></label>
+      <label>נושא <input id="subject" required></label>
+      <label>עדיפות
+        <select id="priority">
+          <option>גבוהה</option>
+          <option selected>בינונית</option>
+          <option>נמוכה</option>
+        </select>
+      </label>
+      <button type="submit" id="add-btn">הוסף</button>
+    </form>
+    <p class="msg" id="msg"></p>
+  </div>
+
+  <div class="card scroll">
+    <table>
+      <thead>
+        <tr><th>#</th><th>שם לקוח</th><th>נושא</th><th>עדיפות</th><th>סטטוס</th><th>נוצר</th><th>פעולה</th></tr>
+      </thead>
+      <tbody id="rows"><tr><td colspan="7">טוען...</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+// 1- client
+const SUPABASE_URL = 'https://fwkartqdmicvzgspeoqu.supabase.co'
+const SUPABASE_KEY = 'sb_publishable_AG0nxYuf9FLzCEA-Q7hQwA_zmklGMCU'
+const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
+const colors = { 'גבוהה': 'high', 'בינונית': 'medium', 'נמוכה': 'low' }
+const rows = document.getElementById('rows')
+const msg = document.getElementById('msg')
+
+// 2- load
+async function loadTickets() {
+  const { data, error } = await db.from('tickets').select('*').order('id', { ascending: false })
+  if (error) { msg.textContent = 'שגיאה בטעינה: ' + error.message; return }
+  rows.innerHTML = ''
+  if (!data.length) { rows.innerHTML = '<tr><td colspan="7">אין פניות עדיין</td></tr>'; return }
+  for (const t of data) rows.appendChild(makeRow(t))
+}
+
+// 3- row (textContent, so no html injection)
+function makeRow(t) {
+  const tr = document.createElement('tr')
+  tr.className = colors[t.priority] || ''
+  if (t.status === 'סגור') tr.classList.add('closed')
+  const date = new Date(t.created_at).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' })
+  for (const value of [t.id, t.customer_name, t.subject, t.priority, t.status, date]) {
+    const td = document.createElement('td')
+    td.textContent = value
+    tr.appendChild(td)
+  }
+  const td = document.createElement('td')
+  if (t.status !== 'סגור') {
+    const btn = document.createElement('button')
+    btn.className = 'close-btn'
+    btn.textContent = '✓ סגור'
+    btn.onclick = () => closeTicket(t.id, btn)
+    td.appendChild(btn)
+  }
+  tr.appendChild(td)
+  return tr
+}
+
+// 4- add
+document.getElementById('ticket-form').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const ticket = {
+    customer_name: document.getElementById('customer_name').value.trim(),
+    subject: document.getElementById('subject').value.trim(),
+    priority: document.getElementById('priority').value,
+  }
+  if (!ticket.customer_name || !ticket.subject) { msg.textContent = 'נא למלא שם לקוח ונושא'; return }
+  const btn = document.getElementById('add-btn')
+  btn.disabled = true
+  msg.textContent = ''
+  const { error } = await db.from('tickets').insert(ticket)
+  btn.disabled = false
+  if (error) { msg.textContent = 'שגיאה בהוספה: ' + error.message; return }
+  e.target.reset()
+  loadTickets()
+})
+
+// 5- close
+async function closeTicket(id, btn) {
+  btn.disabled = true
+  const { error } = await db.from('tickets').update({ status: 'סגור' }).eq('id', id)
+  if (error) { msg.textContent = 'שגיאה בסגירה: ' + error.message; btn.disabled = false; return }
+  loadTickets()
+}
+
+// 6- start
+loadTickets()
+</script>
+</body>
+</html>
